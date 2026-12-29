@@ -1901,6 +1901,33 @@
 
       end subroutine my_nova_flag
 
+!*****************************************************!
+
+      subroutine my_mdot_cr(binary_id, mdot_cr, ierr)
+         ! Upper edge of steady He burning (Bo Wang 2018 Res. Astron. Astrophys. 18 049):
+         ! Mdot_cr = 2.17 * 10^-6 (Mwd^2 + 0.82*Mwd - 0.38)  [Msun/yr]
+         ! Above Mdot_cr the WD burns He at Mdot_cr and the rest is blown off
+         ! in an optically thick wind. Returns <= 0 where the fit has no root (low Mwd).
+         integer, intent(in) :: binary_id
+         real(dp), intent(out) :: mdot_cr ! [Msun/yr]
+         integer, intent(out) :: ierr
+         type (binary_info), pointer :: b
+         real(dp) :: m_wd
+
+         ierr    = 0
+         mdot_cr = 0d0
+
+         call binary_ptr(binary_id, b, ierr)
+         if (ierr /= 0) then
+            write(*,*) 'failed in binary_ptr in my_mdot_cr'
+            return
+         end if
+
+         m_wd    = b% m(b% point_mass_i) / Msun
+         mdot_cr = 2.17d-6 * (pow2(m_wd) + 0.82d0*m_wd - 0.38d0)
+
+      end subroutine my_mdot_cr
+
 !****************************************************!
       
       subroutine my_rlo_mdot(binary_id, mdot, ierr) ! Adapted from a routine kindly provided by Anastasios Fragkos
@@ -2748,7 +2775,7 @@
       integer function how_many_extra_binary_history_columns(binary_id)
          use binary_def, only: binary_info
          integer, intent(in) :: binary_id
-         how_many_extra_binary_history_columns = 27
+         how_many_extra_binary_history_columns = 31
       end function how_many_extra_binary_history_columns
 
       subroutine data_for_extra_binary_history_columns(binary_id, n, names, vals, ierr)
@@ -2914,27 +2941,40 @@
          names(22) = 'ratio_trec_dt'
          names(23)  = 'nova_mass_lost'
          vals(23)   = b% s_donor% xtra5
-         names(24) = 'wd_mass_ref_nova'
-         vals(24)  = b% s_donor% xtra6 / Msun  ! WD mass [Msun] at last nova reset
+         names(24) = 'wd_envelope_mass'   ! He envelope since last nova [Msun]
+         vals(24)  = b% s_donor% xtra6
          names(25) = 'ejected_mass_cum'
          vals(25)  = b% s_donor% xtra8
          names(26) = 'accreted_mass_cum'
          vals(26)  = b% s_donor% xtra9
          names(27) = 'ejected_fraction'
+         names(28) = 'wd_accretion_regime' ! 0 none, 1 averaged nova, 2 discrete nova, 3 steady, 4 wind, 5 He detonation
+                                           ! (discrete: n_novae = 1 marks the step a nova fires)
+         vals(28)  = b% s_donor% xtra12
+         names(29) = 'n_novae_cum'
+         vals(29)  = b% s_donor% xtra16
+         names(30) = 'wind_mass_lost'      ! [Msun] this step (He optically thick wind, Mdot > Mdot_cr)
+         vals(30)  = b% s_donor% xtra11
+         names(31) = 'wind_mass_lost_cum'  ! [Msun]
+         vals(31)  = b% s_donor% xtra10
 
-! 15 eta_retention     xtra3  He retention efficiency (Wu+2017); holds last value outside nova regime
-! 16 m_ignition        xtra4  ignition mass dm_ig [Msun] from my_dm_ig; holds last value outside nova regime
-! 17 t_recurrence      live   dm_ig / Mdot [yr]; 0 unless nova_flag = 1 and beta > 0
-! 18 nova_validity     live   1 if WD mass and Mdot are inside the trusted fit range, else 0
-! 19 mass_transfer_beta       beta = 1 - eta in nova regime, 0 otherwise
-! 20 nova_flag         live   1 if Mdot < Mdot_st (Wang+2018), else 0
-! 21 n_novae           xtra7  dt / t_rec, novae this step
-! 22 ratio_trec_dt     live   t_rec / dt (step-size diagnostic)
-! 23 nova_mass_lost    xtra5  beta * |Mdot| * dt [Msun]
-! 24 wd_mass_ref_nova  xtra6  WD mass [Msun] at last beta > 0 step (unused by physics)
-! 25 ejected_mass_cum  xtra8  cumulative ejected mass [Msun]
-! 26 accreted_mass_cum xtra9  cumulative retained mass [Msun]
-! 27 ejected_fraction  live   100 * ejected / (ejected + accreted)
+! 15 eta_retention       xtra3  He retention efficiency (Wu+2017); holds last value outside nova regime
+! 16 m_ignition          xtra4  ignition mass dm_ig [Msun] from my_dm_ig; holds last value outside nova regime
+! 17 t_recurrence        live   dm_ig / Mdot [yr]; 0 outside the (valid) nova regime
+! 18 nova_validity       live   1 if WD mass and Mdot are inside the trusted fit range, else 0
+! 19 mass_transfer_beta         averaged: 1 - eta; discrete: m_ej/dM_step on a nova step (can be > 1), else 0
+! 20 nova_flag           live   1 if Mdot < Mdot_st (Wang+2018), else 0
+! 21 n_novae             xtra7  averaged: (dM + leftover envelope) / dm_ig; discrete: 1 on a nova step
+! 22 ratio_trec_dt       live   t_rec / dt (step-size diagnostic)
+! 23 nova_mass_lost      xtra5  beta * |Mdot| * dt [Msun]
+! 24 wd_envelope_mass    xtra6  He envelope accumulated since the last nova [Msun] (detonation regime: He layer)
+! 25 ejected_mass_cum    xtra8  cumulative ejected mass [Msun]
+! 26 accreted_mass_cum   xtra9  cumulative retained mass [Msun]
+! 27 ejected_fraction    live   100 * ejected / (ejected + accreted)
+! 28 wd_accretion_regime xtra12 0 none, 1 averaged nova, 2 discrete nova, 3 steady, 4 wind, 5 He detonation
+! 29 n_novae_cum         xtra16 cumulative novae
+! 30 wind_mass_lost      xtra11 He optically thick wind loss this step [Msun] (Mdot > Mdot_cr, Wang+2018)
+! 31 wind_mass_lost_cum  xtra10 cumulative wind loss [Msun]
 
 !******************************************************************!
 
@@ -2955,19 +2995,18 @@
             call my_nova_flag(binary_id, nova_flag, ierr)
             if (ierr /= 0) return
             vals(20) = nova_flag
-            ! Only log t_recurrence (and the derived ratio) on nova-active
-            ! steps (mass_transfer_beta > 0)
-            if (nova_flag == 1d0 .and. b% mass_transfer_beta > 0d0) then
+            vals(21) = b% s_donor% xtra7
+            ! Log t_recurrence (and the derived ratio) on every valid nova-regime step:
+            ! in the discrete regime beta is 0 on most steps, so gating on beta > 0 would hide it.
+            if (nova_flag == 1d0 .and. vals(18) == 1d0) then
                call my_t_recurrence(binary_id, t_rec, ierr)
                if (ierr /= 0) return
                vals(17) = t_rec
                dt_yr   = b% s_donor% dt / secyer
                ratio   = t_rec / dt_yr
-               vals(21) = b% s_donor% xtra7
                vals(22) = ratio
             else
                vals(17) = 0d0
-               vals(21) = 0d0
                vals(22) = 0d0
             end if
          else
@@ -3002,6 +3041,17 @@
             if (b% point_mass_i /= 2) then
                b% s2% xtra1 = -1.0d0 ! t_sync_rad_2
                b% s2% xtra2 = -1.0d0 ! t_sync_conv_2
+            end if
+            ! zero the nova bookkeeping
+            if (b% point_mass_i /= 0) then
+               b% s_donor% xtra6  = 0d0 ! He envelope since last nova [Msun]
+               b% s_donor% xtra8  = 0d0 ! ejected, cumulative
+               b% s_donor% xtra9  = 0d0 ! accreted, cumulative
+               b% s_donor% xtra10 = 0d0 ! wind lost, cumulative
+               b% s_donor% xtra11 = 0d0 ! wind lost, this step
+               b% s_donor% xtra12 = 0d0 ! regime
+               b% s_donor% xtra13 = 0d0 ! nova fires this step
+               b% s_donor% xtra16 = 0d0 ! novae, cumulative
             end if
          end if
          extras_binary_startup = keep_going
@@ -3053,7 +3103,7 @@
          integer, intent(in) :: binary_id
          integer, intent(out) :: ierr
          real(dp) :: nova_flag, eta, m_wd
-         real(dp) :: t_recurr, mdot_msun_yr
+         real(dp) :: t_recurr, mdot_msun_yr, dt_yr, m_ig, dM_step, m_ej, mdot_cr
 
          extras_binary_start_step = keep_going
          call binary_ptr(binary_id, b, ierr)
@@ -3061,7 +3111,14 @@
 
          mdot_msun_yr = abs(b% mtransfer_rate) * secyer / Msun
 
+         ! WD MASS ACCOUNTING (ported from the CO-HMS_RLO wd_mass_accounting_fix grid):
+         !   averaged  (dt >= t_rec): beta = 1 - eta every step
+         !   discrete  (dt <  t_rec): keep everything until the He envelope reaches
+         !                            dm_ig, then eject m_ej = (1 - eta) * dm_ig in one step
+         ! eta (my_eta_accretion) and dm_ig (my_dm_ig) are the He-specific fits, unchanged.
+         ! xtra6 = He envelope since last nova [Msun], xtra12 = regime, xtra13 = nova fires this step
          if (b% point_mass_i /= 0) then
+          b% s_donor% xtra13 = 0d0                         ! reset "nova fires this step" flag
           if (b% mtransfer_rate /= 0d0 .and. &
             b% m(b% point_mass_i) < nova_m_wd_max * Msun .and. &
             log10_cr(mdot_msun_yr) >= nova_log10mdot_min) then
@@ -3069,38 +3126,78 @@
             call my_nova_flag(binary_id, nova_flag, ierr)
             if (ierr /= 0) return
 
-            if (nova_flag == 1d0) then
-               call my_t_recurrence(binary_id, t_recurr, ierr)
-               if (ierr /= 0) return
-            endif
-
             m_wd = b% m(b% point_mass_i)
 
-            if (nova_flag == 1d0) then
-               ! SIMPLE-BETA VERSION: time-averaged nova retention on every
-               ! nova-regime step, beta = 1 - eta. No ignition-mass gate (the
-               ! gated version only set beta when the mass accreted since the
-               ! last nova reached dmHe, which leaves the WD almost fully
-               ! conservative whenever dt < t_rec). 
-               if (in_nova_regime(m_wd/Msun, log10_cr(mdot_msun_yr))) then
-                  call my_eta_accretion(binary_id, eta, ierr)
+            if (nova_flag == 1d0 .and. in_nova_regime(m_wd/Msun, log10_cr(mdot_msun_yr))) then
+               call my_t_recurrence(binary_id, t_recurr, ierr)   ! dm_ig / Mdot [yr]
+               if (ierr /= 0) return
+               call my_eta_accretion(binary_id, eta, ierr)       ! He retention efficiency
+               if (ierr /= 0) return
+               b% s_donor% xtra3 = eta                           ! save eta
+               ! fix dt_yr so that we dont oscillate between average and discrete
+               dt_yr   = min(b% s_donor% dt_next, b% max_timestep) / secyer   ! this step's length [yr], incl. MESA's binary timestep cap
+               dM_step = mdot_msun_yr * dt_yr                    ! mass expected this step [Msun]
+
+               if (log10_cr(mdot_msun_yr) < -8.313d0 + 1.018d0*(m_wd/Msun)) then
+                  ! He DETONATION regime (binary_c KEMP_NOVAE DETONATION_He; same boundary as my_dm_ig,
+                  ! Piersanti et al. 2014): no nova, nothing is ejected. The He layer just builds up
+                  ! (in xtra6, in finish_step) until it reaches the detonation ignition mass, which
+                  ! triggers a double detonation that ends the run (see finish_step).
+                  b% mass_transfer_beta = 0d0                    ! keep everything
+                  b% s_donor% xtra12 = 5d0                       ! mark regime as He detonation
+                  call my_dm_ig(binary_id, m_ig, ierr)           ! = Hedet ignition mass in this regime [Msun]
                   if (ierr /= 0) return
-                  b% mass_transfer_beta = 1d0 - eta
-               else
-                  ! Outside the trusted fit range: fully conservative.
-                  b% mass_transfer_beta = 0d0
+                  b% s_donor% xtra4 = m_ig                       ! save ignition mass
+
+               else if (dt_yr >= t_recurr) then                  ! step longer than recurrence time
+                  b% mass_transfer_beta = 1d0 - eta              ! averaged: lose 1 - eta every step
+                  ! Leftover He envelope from a previous discrete stretch: it would otherwise
+                  ! stay on the WD for good. Eject its (1 - eta) share on this step too;
+                  ! the envelope is zeroed in finish_step.
+                  if (b% s_donor% xtra6 > 0d0 .and. dM_step > 0d0) then
+                     b% mass_transfer_beta = (1d0 - eta) * (1d0 + b% s_donor% xtra6 / dM_step)
+                  end if
+                  b% s_donor% xtra12 = 1d0                       ! mark regime as averaged nova
+
+               else                                              ! step shorter than recurrence time
+                  b% s_donor% xtra12 = 2d0                       ! mark regime as discrete nova
+                  call my_dm_ig(binary_id, m_ig, ierr)           ! He ignition mass [Msun]
+                  if (ierr /= 0) return
+                  b% s_donor% xtra4 = m_ig                       ! save ignition mass
+                  if (m_ig > 0d0 .and. b% s_donor% xtra6 >= m_ig .and. dM_step > 0d0) then   ! envelope is big enough: nova goes off
+                     call my_m_loss(binary_id, m_ej, ierr)       ! mass thrown off = (1 - eta) * dm_ig [Msun]
+                     if (ierr /= 0) return
+                     b% mass_transfer_beta = m_ej / dM_step      ! throw it off this step (can be > 1)
+                     b% s_donor% xtra13 = 1d0                    ! mark nova this step
+                  else                                           ! envelope too small
+                     b% mass_transfer_beta = 0d0                 ! keep everything
+                  end if
                end if
-            else
-               ! Stable burning: fully conservative
+
+            else if (nova_flag == 1d0) then
+               ! Nova regime but outside the trusted fit range: fully conservative.
                b% mass_transfer_beta = 0d0
+               b% s_donor% xtra12 = 0d0                          ! mark regime as none
+            else
+               ! Mdot >= Mdot_st: steady He burning, or optically thick wind above Mdot_cr
+               call my_mdot_cr(binary_id, mdot_cr, ierr)         ! He Mdot_cr [Msun/yr]
+               if (ierr /= 0) return
+               if (mdot_cr > 0d0 .and. mdot_msun_yr > mdot_cr) then
+                  b% mass_transfer_beta = 1d0 - mdot_cr/mdot_msun_yr   ! WD keeps only Mdot_cr, rest is lost
+                  b% s_donor% xtra12 = 4d0                       ! mark regime as wind
+               else
+                  ! Stable burning: fully conservative
+                  b% mass_transfer_beta = 0d0
+                  b% s_donor% xtra12 = 3d0                       ! mark regime as steady
+               end if
             end if
 
           else
             ! No active mass transfer this step, or WD mass outside the
-            ! range the nova physics applies to: nova_flag/nova_validity
-            ! will read 0, so beta must not retain a stale nonzero value
-            ! from an earlier nova-active step.
+            ! range the nova physics applies to: beta must not retain a
+            ! stale nonzero value from an earlier nova-active step.
             b% mass_transfer_beta = 0d0
+            b% s_donor% xtra12 = 0d0                             ! mark regime as none
           end if
          end if
 
@@ -3159,7 +3256,8 @@
                      center_h1, center_h1_old, center_he4, center_he4_old, &
                      rl23,rl2_1,trap_rad, mdot_edd, tau_kh, tau_macc, nova_flag, &
                      etaH, m_ig, t_rec, dt_yr, nova_mass_lost, mass_transferred, n_novae, &
-                     mdot_msun_yr, m_wd_msun, log10mdot, nova_validity
+                     mdot_msun_yr, m_wd_msun, log10mdot, nova_validity, m_kept, &
+                     m_lost, wind_lost
          logical :: is_ne_biggest, superthermal_accretion
          real(dp) :: gamma1_integral, integral_norm, Pdm_over_rho
 
@@ -3522,78 +3620,80 @@
          end if 
 !**********************************************************************!        
 !        Nova finish_step
-         if (b% point_mass_i /= 0 .and. b% mtransfer_rate /= 0d0 .and. &
-            b% m(b% point_mass_i) < nova_m_wd_max * Msun) then
+         ! WD MASS ACCOUNTING (ported from the CO-HMS_RLO wd_mass_accounting_fix grid).
+         ! Runs if there is transfer -- or a discrete nova fired this step: if the system
+         ! detached during the nova step (mtransfer_rate = 0 at the end) the ejection still
+         ! happened, so the envelope must still be reduced, or the same nova fires again next step.
+         ! eta_retention/m_ignition (xtra3, xtra4) are set in start_step and keep their last
+         ! value outside the nova regime.
+         if (b% point_mass_i /= 0 .and. &
+             (b% mtransfer_rate /= 0d0 .or. b% s_donor% xtra13 == 1d0)) then
 
-            b% s_donor% xtra7 = 0d0
+            b% s_donor% xtra7 = 0d0                         ! reset novae this step
 
-            call my_nova_flag(binary_id, nova_flag, ierr)
-            if (ierr /= 0) return
-
-            ! Same in_nova_regime check used for the 'nova_validity' history column.
-            mdot_msun_yr = abs(b% mtransfer_rate) * secyer / Msun
-            m_wd_msun    = b% m(b% point_mass_i) / Msun
-            log10mdot    = log10_cr(mdot_msun_yr)
-            if (in_nova_regime(m_wd_msun, log10mdot)) then
-               nova_validity = 1d0
-            else
-               nova_validity = 0d0
+            mass_transferred = abs(b% step_mtransfer_rate) * b% s_donor% dt / Msun   ! mass sent this step [Msun]
+            m_lost           = b% mass_transfer_beta * mass_transferred   ! mass lost this step
+            m_kept           = mass_transferred - m_lost                  ! mass kept this step (negative on a nova step)
+            if (b% s_donor% xtra12 == 4d0) then             ! wind regime
+               wind_lost      = m_lost                      ! loss counts as wind
+               nova_mass_lost = 0d0
+            else                                            ! any other regime
+               wind_lost      = 0d0                         ! loss counts as nova
+               nova_mass_lost = m_lost
             end if
 
-            if (nova_flag == 1d0 .and. nova_validity == 1d0) then
-               call my_eta_accretion(binary_id, etaH, ierr)
-               if (ierr /= 0) return
-               call my_dm_ig(binary_id, m_ig, ierr)
-               if (ierr /= 0) return
-               b% s_donor% xtra3 = etaH
-               b% s_donor% xtra4 = m_ig
-
-               if (b% mass_transfer_beta > 0d0) then
-                  call my_t_recurrence(binary_id, t_rec, ierr)
-                  if (ierr /= 0) return
-                  dt_yr = b% s_donor% dt / secyer
-                  if (t_rec > 0d0) then
-                     n_novae = dt_yr / t_rec
-                     b% s_donor% xtra7 = n_novae
-                  end if
+            if (b% s_donor% xtra12 == 2d0) then             ! discrete nova regime
+               b% s_donor% xtra6 = b% s_donor% xtra6 + mass_transferred   ! add this step's mass to the envelope
+               if (b% s_donor% xtra13 == 1d0) then          ! nova went off this step
+                  m_ig = b% s_donor% xtra4                  ! ignition mass from start_step
+                  b% s_donor% xtra6  = max(b% s_donor% xtra6 - m_ig, 0d0)   ! take burned mass out of envelope, keep the rest
+                  b% s_donor% xtra7  = 1d0                  ! one nova this step
+                  b% s_donor% xtra16 = b% s_donor% xtra16 + 1d0   ! add to total novae
                end if
-
-               ! Reset WD mass reference after nova fires, deferred here so history captures beta > 0.
-               if (b% mass_transfer_beta > 0d0) &
-                  b% s_donor% xtra6 = b% m(b% point_mass_i)
             end if
-            ! Note: eta_retention (xtra3) / m_ignition (xtra4) are ONLY
-            ! written above, when nova_flag = 1 and nova_validity = 1. Any
-            ! other case (flag/validity 0, or beta = 0 this step) leaves
-            ! them untouched so they keep the last physically computed
-            ! value instead of being zeroed.
+            if (b% s_donor% xtra12 == 5d0) then             ! He detonation regime: nothing ejected,
+               b% s_donor% xtra6 = b% s_donor% xtra6 + mass_transferred   ! all of it builds the He layer
+            end if
 
-            ! Accumulate mass budget [Msun] — applies in nova and
-            ! stable-burning regimes alike. nova_mass_lost = beta *
-            ! mass_transferred is 0 exactly when beta = 0, which is always
-            ! the case when nova_flag = 0 and nova_validity = 0 (see
-            ! extras_binary_start_step); nothing else forces it to 0.
-            mass_transferred  = abs(b% mtransfer_rate) * b% s_donor% dt / Msun
-            nova_mass_lost    = b% mass_transfer_beta * mass_transferred
-            b% s_donor% xtra5 = nova_mass_lost
-            b% s_donor% xtra8 = b% s_donor% xtra8 + nova_mass_lost
-            b% s_donor% xtra9 = b% s_donor% xtra9 + &
-                                 (1d0 - b% mass_transfer_beta) * mass_transferred
-         else
-            ! No active point-mass mass transfer this step: mass_transfer_beta
-            ! is 0 here (see extras_binary_start_step), so nova_mass_lost
-            ! correctly reads 0. eta_retention/m_ignition (xtra3, xtra4) are
-            ! left untouched so they keep their last computed value instead
-            ! of being zeroed.
-            b% s_donor% xtra5 = 0d0
+            b% s_donor% xtra5 = nova_mass_lost              ! nova mass lost this step
+            b% s_donor% xtra8 = b% s_donor% xtra8 + nova_mass_lost   ! add to total nova mass lost
+            b% s_donor% xtra9 = b% s_donor% xtra9 + m_kept  ! add to total mass kept
+            b% s_donor% xtra11 = wind_lost                  ! wind mass lost this step
+            b% s_donor% xtra10 = b% s_donor% xtra10 + wind_lost   ! add to total wind mass lost
+
+            if (b% s_donor% xtra12 == 1d0) then             ! averaged nova regime
+               call my_dm_ig(binary_id, m_ig, ierr)         ! He ignition mass [Msun]
+               if (ierr /= 0) return
+               b% s_donor% xtra4 = m_ig                     ! save ignition mass
+               if (m_ig > 0d0) then                         ! avoid dividing by zero
+                  ! novae this step (can be a fraction), incl. any leftover envelope flushed this step
+                  n_novae = (mass_transferred + b% s_donor% xtra6) / m_ig
+                  b% s_donor% xtra7  = n_novae              ! save novae this step
+                  b% s_donor% xtra16 = b% s_donor% xtra16 + n_novae   ! add to total novae
+               end if
+               b% s_donor% xtra6 = 0d0                      ! leftover envelope was ejected in start_step's beta
+            end if
+         else                                               ! no transfer this step
+            b% s_donor% xtra5 = 0d0                         ! zero this-step values
             b% s_donor% xtra7 = 0d0
+            b% s_donor% xtra11 = 0d0
          end if
 !************************************TERMNATION CONDITONS************************************        
          ! Stop once the WD reaches the Chandrasekhar mass (1.38 Msun, as
          ! in Kemp+2021). Checked after the nova bookkeeping so the final
          ! history row is consistent.
 
-         !Here we need to add a termination condition for Sub-Chandraskehar detonation
+         ! Sub-Chandrasekhar He double detonation (binary_c SN_IA_COWD_DDet): in the He
+         ! detonation regime the accumulated He layer reaching the detonation ignition
+         ! mass destroys the WD, so the run ends here.
+         if (b% point_mass_i /= 0 .and. b% s_donor% xtra12 == 5d0 .and. b% s_donor% xtra4 > 0d0) then
+            if (b% s_donor% xtra6 >= b% s_donor% xtra4) then
+               extras_binary_finish_step = terminate
+               write(*,'(g0)') 'termination code: He double detonation (He layer reached detonation ignition mass)'
+               return
+            end if
+         end if
+
          if (b% point_mass_i /= 0) then
             if (b% m(b% point_mass_i) >= 1.38d0 * Msun) then
                extras_binary_finish_step = terminate
