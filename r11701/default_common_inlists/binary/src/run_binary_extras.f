@@ -3080,7 +3080,11 @@
          end if 
 !**********************************************************************!
 !        Nova finish_step
-         if (b% point_mass_i /= 0 .and. b% mtransfer_rate /= 0d0) then   ! only if WD is a point mass and there is transfer
+         ! only if WD is a point mass and there is transfer -- or a discrete nova fired this step:
+         ! if the system detached during the nova step (mtransfer_rate = 0 at the end) the ejection
+         ! still happened, so the envelope must still be reduced, or the same nova fires again next step
+         if (b% point_mass_i /= 0 .and. &
+             (b% mtransfer_rate /= 0d0 .or. b% s_donor% xtra13 == 1d0)) then
 
             b% s_donor% xtra7 = 0d0                         ! reset novae this step
 
